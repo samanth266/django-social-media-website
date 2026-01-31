@@ -12,8 +12,12 @@ import random
 @login_required(login_url='signin')
 def index(request):
     user_object = User.objects.get(username=request.user.username)
-    user_profile = Profile.objects.get(user=user_object)
 
+    # Safer: Automatically create a Profile if not exists
+    user_profile, created = Profile.objects.get_or_create(
+    user=user_object,
+    defaults={'id_user': user_object.id}
+)
     user_following_list = []
     feed = []
 
@@ -28,40 +32,35 @@ def index(request):
 
     feed_list = list(chain(*feed))
 
-    # user suggestion starts
+    # Suggestions
     all_users = User.objects.all()
     user_following_all = []
 
     for user in user_following:
         user_list = User.objects.get(username=user.user)
         user_following_all.append(user_list)
-    
-    new_suggestions_list = [x for x in list(all_users) if (x not in list(user_following_all))]
-    current_user = User.objects.filter(username=request.user.username)
-    final_suggestions_list = [x for x in list(new_suggestions_list) if ( x not in list(current_user))]
+
+    new_suggestions_list = [x for x in list(all_users) if x not in user_following_all]
+    final_suggestions_list = [x for x in new_suggestions_list if x != request.user]
     random.shuffle(final_suggestions_list)
 
-    username_profile = []
     username_profile_list = []
+    for user in final_suggestions_list:
+        profiles = Profile.objects.filter(user=user)
+        username_profile_list.extend(profiles)
 
-    for users in final_suggestions_list:
-        username_profile.append(users.id)
-
-    for ids in username_profile:
-        profile_lists = Profile.objects.filter(id_user=ids)
-        username_profile_list.append(profile_lists)
-
-    suggestions_username_profile_list = list(chain(*username_profile_list))
-
-
-    return render(request, 'index.html', {'user_profile': user_profile, 'posts':feed_list, 'suggestions_username_profile_list': suggestions_username_profile_list[:4]})
+    return render(request, 'index.html', {
+        'user_profile': user_profile,
+        'posts': feed_list,
+        'suggestions_username_profile_list': username_profile_list[:4]
+    })
 
 @login_required(login_url='signin')
 def upload(request):
 
     if request.method == 'POST':
         user = request.user.username
-        image = request.FILES.get('image_upload')
+        image = request.FILES.get('image_upload') #grabs the uploaded image
         caption = request.POST['caption']
 
         new_post = Post.objects.create(user=user, image=image, caption=caption)
@@ -129,6 +128,9 @@ def profile(request, pk):
     else:
         button_text = 'Follow'
 
+    if not user_profile.profileimg:
+        user_profile.profileimg = '/media/profile_images/blank-profile-picture.png'
+
     user_followers = len(FollowersCount.objects.filter(user=pk))
     user_following = len(FollowersCount.objects.filter(follower=pk))
 
@@ -165,28 +167,25 @@ def settings(request):
     user_profile = Profile.objects.get(user=request.user)
 
     if request.method == 'POST':
-        
-        if request.FILES.get('image') == None:
-            image = user_profile.profileimg
-            bio = request.POST['bio']
-            location = request.POST['location']
+        bio = request.POST['bio']
+        location = request.POST['location']
 
-            user_profile.profileimg = image
-            user_profile.bio = bio
-            user_profile.location = location
-            user_profile.save()
-        if request.FILES.get('image') != None:
-            image = request.FILES.get('image')
-            bio = request.POST['bio']
-            location = request.POST['location']
-
-            user_profile.profileimg = image
-            user_profile.bio = bio
-            user_profile.location = location
-            user_profile.save()
+        # Check if a new image is uploaded
+        if request.FILES.get('image'):
+            user_profile.profileimg = request.FILES['image']
         
+        # Update bio and location regardless of image upload
+        user_profile.bio = bio
+        user_profile.location = location
+        
+        # Save the profile data
+        user_profile.save()
+        
+        # Redirect to the settings page
         return redirect('settings')
+
     return render(request, 'setting.html', {'user_profile': user_profile})
+
 
 def signup(request):
 
